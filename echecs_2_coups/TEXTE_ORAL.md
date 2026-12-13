@@ -6,7 +6,7 @@
 
 ## Slide 1 : Titre (0:30)
 
-Bonjour à tous. Mon camarade, M. Kebaili, a construit un bot d'échecs qui apprend à jouer comme lui en prédisant **le prochain coup**. De mon côté, je me suis posé une question simple : si l'on veut prévoir **les deux prochains coups** d'une partie, vaut-il mieux les prédire **un par un**, ou **les deux d'un seul coup** ? C'est ce que je vais vous présenter aujourd'hui.
+Bonjour à tous. Mon camarade, Mohamed Kebaili, a construit un bot d'échecs qui apprend à jouer comme lui en prédisant **le prochain coup**. De mon côté, je me suis posé une question simple : si l'on veut prévoir **les deux prochains coups** d'une partie, vaut-il mieux les prédire **un par un**, ou **les deux d'un seul coup** ? C'est ce que je vais vous présenter aujourd'hui.
 
 *Temps cumulé : 0:30*
 
