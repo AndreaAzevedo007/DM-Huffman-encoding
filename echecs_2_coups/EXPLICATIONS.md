@@ -1,191 +1,232 @@
-# Prédire 2 coups d'échecs d'un coup : explication ligne par ligne
+# two_moves.py : explication ligne par ligne + questions du prof
 
-## L'idée en 30 secondes (à savoir par cœur pour l'oral)
+## 1. L'idée à savoir par cœur
 
-On veut savoir s'il vaut mieux :
+Le bot de mon camarade (`app.py`) prédit **un seul coup** à partir d'une position.
+Ma partie, qui correspond à la ligne *« MODEL PREDICTS ONE OR TWO MOVES IN ADVANCE »* du fichier PROTOOL, répond à cette question :
 
-- **Méthode A, coup par coup** : un modèle prédit **1 coup**. On le joue, puis on redemande au même modèle le coup suivant. On l'appelle donc 2 fois.
-- **Méthode B, 2 coups directs** : un modèle prédit **directement la paire** « mon coup + la réponse de l'adversaire » (ex. `e2e4 e7e5`). On l'appelle 1 seule fois.
+> **Vaut-il mieux prédire 2 coups à la suite coup par coup, ou les 2 coups d'un seul coup ?**
 
-Les deux modèles sont **identiques** (même réseau de neurones, mêmes données, mêmes réglages). La seule différence, c'est **ce qu'on leur demande de prédire**. La comparaison est donc juste.
+- **Méthode A, coup par coup** (`model_one`) : le modèle prédit le coup 1. On le joue sur l'échiquier, puis on redemande au même modèle le coup 2.
+- **Méthode B, 2 coups d'un coup** (`model_two`) : le modèle prédit directement la **paire** « coup 1 + coup 2 », par exemple `"e2e4 e7e5"`. Pour lui, cette paire est **une seule réponse**.
 
-**Le plan du programme :**
+**Pour que la comparaison soit juste, tout est identique** : mêmes parties (`my_games.pgn`), même encodage de l'échiquier (`get_board_numbers`, la fonction de mon camarade), même modèle (`RandomForestClassifier`, avec les réglages de son notebook) et même règle si le coup est illégal (coup au hasard, comme dans `app.py`). **La seule différence, c'est ce qu'on demande de prédire.**
 
-1. Lire les parties.
-2. Transformer chaque échiquier en 769 nombres.
-3. Fabriquer les exemples : position → bonne réponse.
+**Le plan du programme, en 5 étapes :**
+1. Lire les parties du fichier PGN.
+2. Séparer les parties : 80 % pour l'entraînement, 20 % pour le test.
+3. Fabriquer les exemples : position → coup suivant (A), position → 2 coups suivants (B).
 4. Entraîner les 2 modèles.
-5. Tester sur des parties que les modèles n'ont **jamais vues** et compter les bonnes réponses.
+5. Tester sur les parties jamais vues et compter les bonnes réponses.
+
+## 2. Résultats obtenus
+
+```
+Train games: 253 Test games: 64
+Train positions: 14558 Test positions: 3885
+
+Results on 3885 test positions
+Move by move   -> first move: 16.0 %  both moves: 3.4 %
+Two at once    -> first move: 12.9 %  both moves: 2.9 %
+```
+
+| | 1er coup juste | Les 2 coups justes |
+|---|---|---|
+| A : coup par coup | **16,0 %** | **3,4 %** |
+| B : 2 coups d'un coup | 12,9 % | 2,9 % |
+
+**Conclusion : le coup par coup est meilleur**, sur le premier coup comme sur la paire.
 
 ---
 
-## En-tête et imports (lignes 1 à 24)
+## 3. Explication ligne par ligne
 
-Lignes 1 à 17 : ce sont des **commentaires** (tout ce qui suit `#`). Python les ignore. Ils résument le projet.
-
-| Ligne | Code | Explication |
-|---|---|---|
-| 19 | `import csv` | Module de Python pour lire les fichiers CSV (un tableau dont les colonnes sont séparées par des virgules). |
-| 20 | `import warnings` | Module pour gérer les messages d'avertissement. |
-| 21 | `import random` | Module pour le hasard : on s'en sert pour mélanger les parties. |
-| 22 | `import chess` | Bibliothèque **python-chess**. Elle connaît les règles : elle sait jouer un coup, vérifier qu'il est légal, etc. |
-| 23 | `import numpy as np` | **NumPy** sert à manipuler des tableaux de nombres. `as np` donne un surnom plus court. |
-| 24 | `from sklearn.neural_network import MLPClassifier` | On importe le **modèle** de scikit-learn : un *MLP* (Multi-Layer Perceptron), c'est-à-dire un petit réseau de neurones. « Classifier » veut dire qu'il choisit une réponse parmi une liste. |
-
-## Réglages (lignes 29 à 34)
+### Lignes 1 à 8 : imports et réglages
 
 | Ligne | Code | Explication |
 |---|---|---|
-| 29 | `FICHIER = "games.csv"` | Nom du fichier qui contient les parties. |
-| 30 | `NB_PARTIES = 2000` | On utilise au plus 2000 parties, pour que ça ne soit pas trop long. |
-| 31 | `NB_COUPS_MAX = 20` | On garde seulement les 20 premiers coups de chaque partie. En ouverture, les coups se ressemblent d'une partie à l'autre, donc le modèle peut apprendre quelque chose. Plus loin dans la partie, chaque position est presque unique. |
-| 32 | `PART_TEST = 0.2` | 20 % des parties sont mises de côté pour le **test**. Le modèle ne les voit pas pendant l'entraînement. |
-| 33 | `random.seed(0)` | « Graine » du hasard : le mélange est toujours le même, donc les résultats sont **reproductibles**. |
-| 34 | `warnings.filterwarnings("ignore")` | Cache le message « le modèle n'a pas fini de converger ». Il apparaît parce qu'on limite l'entraînement à 30 tours (voir ligne 138). |
+| 1 | `import random` | Module du hasard. On s'en sert pour mélanger les parties et pour jouer un coup au hasard quand la prédiction est illégale. |
+| 2 | `import warnings` | Module qui gère les messages d'avertissement. |
+| 3 | `import chess` | Bibliothèque **python-chess**. Elle connaît l'échiquier et les règles : coups légaux, échec et mat, etc. |
+| 4 | `import chess.pgn` | La partie de python-chess qui lit les fichiers **PGN** (le format standard des parties, celui qu'exporte Chess.com). |
+| 5 | `from sklearn.ensemble import RandomForestClassifier` | Le modèle de machine learning, une **forêt aléatoire**. C'est le même que dans le code de mon camarade. |
+| 7 | `random.seed(42)` | On fixe la « graine » du hasard : le mélange est toujours le même, donc les **résultats sont reproductibles**. |
+| 8 | `warnings.filterwarnings("ignore")` | Cache un avertissement de scikit-learn qui dit « il y a beaucoup de réponses différentes ». On le sait déjà, et ça inondait l'écran. |
 
-## 1. Lire les parties (lignes 40 à 46)
+### Lignes 11 à 27 : `get_board_numbers`, l'échiquier en nombres
 
-```python
-def lire_parties(fichier):
-```
-On définit une **fonction** (un bloc de code réutilisable) qui prend le nom du fichier.
+C'est **exactement la fonction de mon camarade**. Un modèle ne comprend que des nombres, donc on transforme l'échiquier en une liste de **65 nombres**.
 
 | Ligne | Code | Explication |
 |---|---|---|
-| 41 | `parties = []` | Liste vide qui va recevoir toutes les parties. |
-| 42 | `with open(fichier, ...) as f:` | Ouvre le fichier. Le `with` le referme automatiquement à la fin. `encoding="utf-8"` sert à bien lire les accents. |
-| 43 | `for ligne in csv.DictReader(f):` | Parcourt le CSV ligne par ligne. Chaque ligne devient un **dictionnaire** : on accède à une colonne par son nom. |
-| 44 | `coups = ligne["moves"].split()` | Prend la colonne `moves` (ex. `"e4 e5 Nf3"`) et la découpe aux espaces : `["e4", "e5", "Nf3"]`. |
-| 45 | `parties.append(coups[:NB_COUPS_MAX])` | `[:20]` garde les 20 premiers coups. On ajoute la partie à la liste. |
-| 46 | `return parties` | La fonction renvoie la liste de toutes les parties. |
+| 11 | `def get_board_numbers(board):` | On définit une fonction qui reçoit un échiquier. |
+| 12 | `numbers = []` | Liste vide qui va contenir les nombres. |
+| 13 | `for square in range(64):` | On parcourt les 64 cases, de 0 (a1) à 63 (h8). |
+| 14 | `piece = board.piece_at(square)` | On regarde quelle pièce est sur cette case. |
+| 15-16 | `if piece is None: numbers.append(0)` | Case vide → 0. |
+| 18 | `val = piece.piece_type` | Numéro de la pièce : pion = 1, cavalier = 2, fou = 3, tour = 4, dame = 5, roi = 6. |
+| 19-22 | `if piece.color == chess.WHITE: ... else: -val` | Pièce blanche → nombre **positif**, pièce noire → nombre **négatif**. Par exemple, une dame noire vaut -5. |
+| 23-26 | `if board.turn == chess.WHITE: ...` | On ajoute un 65e nombre : 1 si c'est aux blancs de jouer, 0 sinon. |
+| 27 | `return numbers` | On renvoie la liste des 65 nombres. |
 
-## 2. Transformer l'échiquier en nombres (lignes 56 à 64)
-
-**Pourquoi ?** Un réseau de neurones ne comprend que des nombres, pas une image d'échiquier.
-
-**L'idée :** on imagine **12 calques** de 64 cases, un par type de pièce : pion, cavalier, fou, tour, dame, roi, en blanc puis en noir. Sur chaque calque, on met 1 là où se trouve cette pièce et 0 ailleurs. 12 × 64 = 768 nombres, plus 1 nombre pour dire qui doit jouer, soit **769 nombres**. Ce codage s'appelle le *one-hot encoding*.
-
-| Ligne | Code | Explication |
-|---|---|---|
-| 57 | `x = np.zeros(769, dtype=np.float32)` | Tableau de 769 zéros. |
-| 58 | `for case, piece in plateau.piece_map().items():` | `piece_map()` donne toutes les pièces présentes avec leur case (numérotée de 0 = a1 à 63 = h8). On les parcourt une par une. |
-| 59 | `calque = piece.piece_type - 1` | python-chess numérote les pièces de 1 (pion) à 6 (roi). On enlève 1 pour aller de 0 à 5. |
-| 60-61 | `if piece.color == chess.BLACK: calque += 6` | Les pièces noires vont dans les calques 6 à 11. |
-| 62 | `x[calque * 64 + case] = 1` | Le calque n°`calque` commence à la position `calque × 64`. On ajoute le numéro de la case et on met un 1 à cet endroit. |
-| 63 | `x[768] = 1 if plateau.turn == chess.WHITE else 0` | Dernière case : 1 si c'est aux blancs de jouer, 0 sinon. |
-| 64 | `return x` | On renvoie les 769 nombres. |
-
-## 3. Fabriquer les exemples (lignes 74 à 91)
-
-Pour apprendre, un modèle a besoin d'**exemples** : une question (la position) et sa bonne réponse.
+### Lignes 30 à 37 : lire les parties
 
 | Ligne | Code | Explication |
 |---|---|---|
-| 75 | `X, y_1coup, y_2coups, positions = [], [], [], []` | 4 listes vides : `X` contient les positions en nombres (les questions), `y_1coup` les réponses de la méthode A, `y_2coups` celles de la méthode B, `positions` les positions en texte (FEN), utiles pour le test. |
-| 76 | `for coups in parties:` | Pour chaque partie… |
-| 77 | `plateau = chess.Board()` | …on crée un échiquier en position de départ. |
-| 78-83 | `try: ... except ValueError: continue` | On convertit chaque coup de la notation **SAN** (`Nf3`, lisible par un humain) vers la notation **UCI** (`g1f3` : case de départ puis case d'arrivée). `push_san` joue le coup et renvoie l'objet coup ; `.uci()` le met en UCI. Si un coup est illisible, Python lève une `ValueError`. On passe alors à la partie suivante (`continue`). |
-| 84 | `plateau = chess.Board()` | On remet l'échiquier au départ, car on vient de jouer toute la partie. |
-| 85 | `for i in range(len(coups_uci) - 1):` | On parcourt les coups. Le `- 1` sert à toujours avoir un coup **suivant** pour former la paire. |
-| 86 | `X.append(echiquier_en_nombres(plateau))` | La question : la position actuelle, en nombres. |
-| 87 | `y_1coup.append(coups_uci[i])` | Réponse A : le coup joué, ex. `"e2e4"`. |
-| 88 | `y_2coups.append(coups_uci[i] + " " + coups_uci[i + 1])` | Réponse B : le coup **et** la réponse de l'adversaire, collés en un seul texte, ex. `"e2e4 e7e5"`. **C'est l'astuce principale** : pour le modèle B, une paire est une seule « étiquette ». |
-| 89 | `positions.append(plateau.fen())` | On garde la position en texte FEN, pour pouvoir la recréer au test. |
-| 90 | `plateau.push_uci(coups_uci[i])` | On joue le coup pour passer à la position suivante. |
-| 91 | `return np.array(X), ...` | On renvoie tout. `np.array` transforme la liste en un tableau NumPy, ce qu'attend scikit-learn. |
+| 30 | `games = []` | Liste vide qui va contenir toutes les parties. |
+| 31 | `f = open("my_games.pgn")` | On ouvre le fichier des parties de mon camarade. |
+| 32 | `while True:` | Boucle « infinie » : on lit tant qu'il reste des parties. |
+| 33 | `game = chess.pgn.read_game(f)` | Lit **la partie suivante** du fichier. |
+| 34-35 | `if game is None: break` | Plus de partie → on sort de la boucle. |
+| 36 | `games.append(list(game.mainline_moves()))` | On garde la **liste des coups** de la partie. |
+| 37 | `f.close()` | On ferme le fichier. |
 
-## 4. Choisir un coup légal (lignes 99 à 118)
+### Lignes 39 à 43 : séparer entraînement et test
 
-**Problème :** le modèle ne connaît pas les règles. Il peut proposer un coup impossible dans la position.
-**Solution :** il donne une probabilité pour chaque réponse possible. On les classe de la plus probable à la moins probable, et on garde **la première qui est légale**.
-
-### `meilleur_coup` (méthode A)
+C'est le point « **PROTOCOL TRAIN TEST** » de la liste PROTOOL.
 
 | Ligne | Code | Explication |
 |---|---|---|
-| 100 | `probas = modele.predict_proba([...])[0]` | Le modèle donne une probabilité pour chaque coup qu'il connaît. `[...]` met la position dans une liste, car scikit-learn attend une liste de positions. `[0]` reprend le résultat de la seule position donnée. |
-| 101 | `for k in np.argsort(probas)[::-1]:` | `argsort` donne les indices triés de la plus petite proba à la plus grande. `[::-1]` inverse l'ordre pour commencer par la plus grande. |
-| 102 | `coup = chess.Move.from_uci(modele.classes_[k])` | `classes_` est la liste des réponses connues. On transforme le texte `"e2e4"` en objet coup. |
-| 103-104 | `if coup in plateau.legal_moves: return ...` | Si le coup est légal, on le renvoie et la fonction s'arrête. |
-| 105 | `return None` | Aucun coup légal, par exemple si la position est un échec et mat. |
+| 39 | `random.shuffle(games)` | On mélange les parties. Sinon, le test contiendrait seulement les parties les plus récentes. |
+| 40 | `cut = int(len(games) * 0.8)` | 80 % de 317 parties = 253. `int` arrondit à un nombre entier. |
+| 41 | `train_games = games[:cut]` | Les 253 premières parties servent à l'**entraînement**. |
+| 42 | `test_games = games[cut:]` | Les 64 autres servent au **test**. Le modèle ne les voit jamais pendant l'apprentissage. |
+| 43 | `print(...)` | Affiche combien il y a de parties de chaque côté. |
 
-### `meilleure_paire` (méthode B)
+### Lignes 46 à 59 : `make_data`, fabriquer les exemples
 
-Même principe, mais on vérifie **les deux coups** :
+Pour apprendre, un modèle a besoin d'exemples **question → bonne réponse**.
 
 | Ligne | Code | Explication |
 |---|---|---|
-| 111 | `c1, c2 = modele.classes_[k].split()` | On redécoupe `"e2e4 e7e5"` en `"e2e4"` et `"e7e5"`. |
-| 113 | `if coup1 in plateau.legal_moves:` | Le 1er coup doit être légal… |
-| 114-115 | `apres = plateau.copy(); apres.push(coup1)` | …on le joue sur une **copie**, pour ne pas abîmer l'échiquier d'origine… |
-| 116-117 | `if ... in apres.legal_moves: return c1, c2` | …et le 2e coup doit être légal **après** le 1er. |
-| 118 | `return None, None` | Aucune paire légale trouvée. |
+| 47 | `X = []` | Les **questions** : les positions, en nombres. |
+| 48 | `y_one = []` | Les réponses de la méthode A : **1 coup**, par exemple `"e2e4"`. |
+| 49 | `y_two = []` | Les réponses de la méthode B : **2 coups**, par exemple `"e2e4 e7e5"`. |
+| 50 | `boards = []` | Les échiquiers eux-mêmes. On les garde pour le test. |
+| 51 | `for moves in games_list:` | Pour chaque partie… |
+| 52 | `board = chess.Board()` | …on part de la position de départ. |
+| 53 | `for i in range(len(moves) - 1):` | On parcourt les coups. Le `- 1` sert à ce qu'il reste toujours **un coup suivant** pour faire la paire. |
+| 54 | `X.append(get_board_numbers(board))` | La question : la position actuelle. |
+| 55 | `y_one.append(moves[i].uci())` | Réponse A : le coup joué, en notation **UCI** (case de départ + case d'arrivée, par exemple `g1f3`). |
+| 56 | `y_two.append(moves[i].uci() + " " + moves[i + 1].uci())` | Réponse B : le coup **et le coup suivant**, collés avec un espace. **C'est l'astuce principale de mon code.** |
+| 57 | `boards.append(board.copy())` | On garde une **copie** de l'échiquier. `copy()` est nécessaire, sinon toutes les cases de la liste désigneraient le même échiquier, qui continue de bouger. |
+| 58 | `board.push(moves[i])` | On joue le coup pour passer à la position suivante. |
+| 59 | `return X, y_one, y_two, boards` | On renvoie les 4 listes. |
 
-## 5. Programme principal (lignes 124 à 170)
-
-`if __name__ == "__main__":` veut dire : « exécute ce bloc seulement si on lance ce fichier directement ».
-
-### Préparer les données (126 à 135)
+### Lignes 62 à 64 : préparer les données
 
 | Ligne | Explication |
 |---|---|
-| 126 | On lit les parties. |
-| 127 | On les mélange. |
-| 128 | On garde au plus `NB_PARTIES` parties. |
-| 129-130 | On coupe : 80 % pour l'entraînement (`train`), 20 % pour le test. **Important :** on coupe par *parties* et non par *positions*. Sinon, des positions d'une même partie se retrouveraient des deux côtés et le test serait truqué. |
-| 133-134 | On fabrique les exemples. Pour le test, on n'a pas besoin des réponses à 1 coup : la vraie paire suffit. Le `_` veut dire « je ne garde pas cette valeur ». |
+| 62 | Exemples d'entraînement. `_` veut dire « je ne garde pas cette valeur » : ici, les échiquiers ne servent pas pour l'entraînement. |
+| 63 | Exemples de test. On garde la vraie paire de coups (`y_two_test`) et les échiquiers. |
+| 64 | Affiche le nombre de positions : 14 558 pour l'entraînement, 3 885 pour le test. |
 
-### Entraîner (138 à 142)
+### Lignes 66 à 72 : entraîner les deux modèles
+
+| Ligne | Code | Explication |
+|---|---|---|
+| 66 | `RandomForestClassifier(n_estimators=50, max_depth=15, random_state=42)` | Forêt de **50 arbres de décision**, avec une profondeur maximum de 15 questions par arbre. `random_state=42` rend les résultats reproductibles. Ce sont les réglages du notebook de mon camarade. |
+| 67 | `model_one.fit(X_train, y_one_train)` | `fit` = **entraîner**. Le modèle A apprend position → 1 coup. |
+| 70-71 | idem | Le modèle B apprend position → 2 coups. **Même modèle, mêmes réglages.** |
+
+### Lignes 75 à 81 : `predict_one`, méthode A
+
+| Ligne | Code | Explication |
+|---|---|---|
+| 76 | `pred_uci = model_one.predict([get_board_numbers(board)])[0]` | On demande au modèle son coup. Les `[ ]` autour de la position sont là parce que `predict` attend une **liste** de positions. `[0]` reprend la réponse de la seule position donnée. |
+| 77 | `pred_move = chess.Move.from_uci(pred_uci)` | On transforme le texte `"e2e4"` en objet coup de python-chess. |
+| 78 | `legal_moves = list(board.legal_moves)` | Liste des coups légaux dans cette position. |
+| 79-80 | `if pred_move in legal_moves: return pred_move` | Si le coup prédit est légal, on le renvoie. |
+| 81 | `return random.choice(legal_moves)` | Sinon, on joue un coup légal **au hasard**, comme dans `app.py`. Le modèle ne connaît pas les règles, il peut donc proposer un coup impossible. |
+
+### Lignes 84 à 96 : `predict_two`, méthode B
+
+| Ligne | Code | Explication |
+|---|---|---|
+| 85 | `pred = model_two.predict(...)[0]` | Le modèle B renvoie une paire, par exemple `"e2e4 e7e5"`. |
+| 86-87 | `pred.split()[0]`, `pred.split()[1]` | `split()` coupe le texte à l'espace : `[0]` est le 1er coup, `[1]` le 2e. |
+| 88-89 | `if move1 not in board.legal_moves: ...` | 1er coup illégal → coup au hasard. |
+| 90-91 | `next_board = board.copy(); next_board.push(move1)` | On joue le 1er coup sur une **copie**, pour ne pas abîmer l'échiquier de départ. |
+| 92-93 | `if next_board.is_game_over(): return move1, None` | Si le 1er coup termine la partie (mat ou pat), il n'y a pas de 2e coup. |
+| 94-95 | `if move2 not in next_board.legal_moves: ...` | 2e coup illégal **après** le 1er → coup au hasard. |
+| 96 | `return move1, move2` | On renvoie les 2 coups. |
+
+### Lignes 99 à 125 : le test
+
+| Ligne | Code | Explication |
+|---|---|---|
+| 99-102 | `good_... = 0` | Quatre **compteurs** de bonnes réponses : 1er coup et paire, pour A et pour B. |
+| 104 | `for board, real in zip(test_boards, y_two_test):` | Pour chaque position de test et sa vraie paire. `zip` permet de parcourir les deux listes en même temps. |
+| 105-106 | `real1 = ...`, `real2 = ...` | Les 2 coups **vraiment joués** dans la partie. |
+| 108 | `a1 = predict_one(board)` | Méthode A : coup 1. |
+| 109-110 | `board_after = board.copy(); board_after.push(a1)` | On **joue** le coup prédit. |
+| 111-114 | `if board_after.is_game_over(): a2 = None else: a2 = predict_one(board_after)` | Puis on prédit le coup 2 **depuis la nouvelle position**. C'est ça, le « coup par coup ». |
+| 116 | `b1, b2 = predict_two(board)` | Méthode B : les 2 coups en un seul appel. |
+| 118-119 | `if a1.uci() == real1: good_one_first += 1` | 1er coup juste → +1. |
+| 120-121 | `if a2 is not None and a2.uci() == real2:` | Ce test est placé **à l'intérieur** du précédent : la paire n'est juste que si **les deux** coups sont justes. |
+| 122-125 | idem pour B | |
+
+### Lignes 127 à 131 : affichage
 
 | Ligne | Explication |
 |---|---|
-| 138 | On crée le modèle A : un réseau avec **une couche cachée de 256 neurones**. `max_iter=30` : il parcourt les données au plus 30 fois. `random_state=0` : résultats reproductibles. |
-| 139 | `fit` = **entraîner**. Le modèle ajuste ses poids pour qu'à partir de `X_train` il retrouve `y1_train` (1 coup). |
-| 141-142 | Pareil pour le modèle B, mais avec `y2_train` (2 coups). |
-
-### Évaluer (145 à 162)
-
-| Ligne | Explication |
-|---|---|
-| 145-146 | Quatre compteurs à 0. |
-| 147 | Pour chaque position de test… |
-| 148 | …on récupère les 2 vrais coups joués dans la partie. |
-| 151-154 | **Méthode A** : on recrée la position, le modèle A prédit le coup 1, **on le joue**, puis le modèle A prédit le coup 2 depuis la nouvelle position. |
-| 157 | **Méthode B** : un seul appel donne directement les 2 coups. |
-| 159-162 | On compte les bonnes réponses. En Python, `True` vaut 1 et `False` vaut 0, donc `+= (a1 == vrai_c1)` ajoute 1 quand c'est juste. Pour la paire, **les deux** coups doivent être justes (`and`). |
-
-### Afficher (164 à 170)
-
-On divise par le nombre de positions de test `n` et on multiplie par 100 pour avoir des **pourcentages**. La dernière ligne affiche le nombre de réponses différentes que chaque modèle connaît.
+| 127 | `count` = nombre de positions de test (3 885). |
+| 130-131 | Pourcentage = bonnes réponses ÷ total × 100. `round(..., 1)` arrondit à 1 chiffre après la virgule. |
 
 ---
 
-## Résultats obtenus pendant mon test
+## 4. Pourquoi le coup par coup gagne (l'interprétation)
 
-Test fait sur un **petit** échantillon de 699 parties Lichess, soit environ 10 000 positions d'entraînement et 2 600 de test :
+1. **Trop de réponses possibles pour B.** Dans les parties, il y a **1 617 coups différents**, mais **14 660 paires différentes**, soit 9 fois plus. Et **89 % des paires n'apparaissent qu'une seule fois**, contre 18 % pour les coups seuls. Le modèle ne peut pas apprendre une réponse qu'il n'a vue qu'une fois. À l'inverse, un coup comme `e2e4` ou `g1f3` revient des centaines de fois.
+2. **A s'adapte.** Après avoir joué le coup 1, A **regarde la nouvelle position** pour choisir le coup 2. B doit deviner le coup 2 « à l'aveugle », sans voir la position d'après.
+3. **Peu de données.** 317 parties, c'est peu. B aurait besoin de beaucoup plus de parties pour voir chaque paire plusieurs fois.
+4. **Ordre de grandeur.** Si chaque coup est juste environ 16 % du temps, deux coups justes de suite arrivent à peu près 16 % × 16 % ≈ 3 %. C'est ce qu'on observe (3,4 %).
 
-```
-                         1er coup juste   les 2 coups justes
-Méthode A (coup/coup) :       35.9 %             14.5 %
-Méthode B (2 directs) :       30.5 %             13.7 %
+---
 
-Nombre de réponses différentes possibles : A = 634, B = 4452
-```
+## 5. Questions que le prof pourrait poser (avec les réponses)
 
-Avec le vrai fichier complet (20 000 parties), les chiffres changeront.
+**Q : Quelle est la différence entre ton code et celui de ton camarade ?**
+R : Son modèle prédit 1 coup pour faire jouer un bot. Le mien compare deux façons de prédire **2 coups** : coup par coup ou en une fois. J'ai repris sa fonction `get_board_numbers` et son modèle, et j'ai ajouté une séparation **entraînement / test** pour **mesurer** la précision.
 
-## Comment interpréter (pour la conclusion de l'oral)
+**Q : Pourquoi ton modèle apprend les coups des deux joueurs, alors que celui de ton camarade apprend seulement les coups de KebailiM ?**
+R : Pour prédire 2 coups à la suite, il faut prédire **la réponse de l'adversaire**. Le 2e coup est joué par l'autre joueur. Le modèle doit donc aussi apprendre les coups des adversaires.
 
-- **Le problème de la méthode B :** il y a beaucoup plus de réponses possibles (4452 paires contre 634 coups seuls). Chaque paire apparaît donc **moins souvent** dans les données, et le modèle a moins d'exemples pour l'apprendre. C'est pour ça qu'elle est moins bonne sur le 1er coup.
-- **L'avantage de la méthode B :** elle apprend directement des **enchaînements connus** (ex. `e4 e5`) et ne cumule pas les erreurs. Dans la méthode A, si le 1er coup est faux, le 2e part d'une mauvaise position.
-- **L'avantage de la méthode A :** elle a plus d'exemples par réponse et elle s'adapte à la position réellement atteinte après le 1er coup.
-- **Ordre de grandeur :** si chaque coup est juste environ 1 fois sur 3, deux coups justes de suite arrivent environ 1 fois sur 9 à 1 fois sur 7. C'est cohérent avec les ~14 % observés.
-- **Conclusion sur ce test :** les deux méthodes sont proches, et le coup par coup est un peu meilleur. Plus on a de données, plus la méthode B peut rattraper son retard, car ses paires sont mieux représentées.
+**Q : Pourquoi séparer par parties et pas par positions ?**
+R : Deux positions d'une même partie se ressemblent beaucoup. Si l'une est dans l'entraînement et l'autre dans le test, le modèle « triche » et le score est trop optimiste. En séparant par parties, le test mesure vraiment la capacité à prédire des **parties nouvelles**.
 
-## Questions qu'on pourrait te poser
+**Q : Pourquoi 80 / 20 ?**
+R : C'est un partage classique. Il garde assez d'exemples pour apprendre, et assez pour que le test soit fiable.
 
-- **Pourquoi seulement 20 coups ?** Après l'ouverture, chaque position est presque unique. Le modèle ne peut plus s'appuyer sur des positions déjà vues.
-- **Pourquoi séparer train/test par partie ?** Pour que le test mesure vraiment la capacité à prédire sur des parties nouvelles.
-- **Pourquoi filtrer les coups légaux ?** Le modèle ne connaît pas les règles. Sans filtre, il proposerait parfois des coups impossibles.
-- **Qu'est-ce qu'un MLP ?** Un réseau de neurones « classique » : une couche d'entrée (769 nombres), une couche cachée (256 neurones) et une couche de sortie (un neurone par réponse possible). Pendant l'entraînement, il ajuste ses poids pour donner une forte probabilité à la bonne réponse.
-- **Comment améliorer ?** Plus de parties, plus de neurones ou de couches, plus d'itérations (`max_iter`), ou ajouter les classements Elo des joueurs.
+**Q : C'est quoi une forêt aléatoire ?**
+R : C'est un ensemble de **plusieurs arbres de décision**, 50 ici. Chaque arbre pose une suite de questions sur les cases (« la case e4 est-elle vide ? »…) et arrive à une réponse. Chaque arbre est entraîné sur une partie un peu différente des données. À la fin, **ils votent** et la réponse la plus votée gagne. C'est plus fiable qu'un seul arbre.
+
+**Q : À quoi servent `n_estimators=50` et `max_depth=15` ?**
+R : `n_estimators` est le nombre d'arbres. `max_depth` est le nombre maximum de questions par arbre. Cette limite évite que l'arbre **apprenne par cœur** les exemples (le surapprentissage, *overfitting*).
+
+**Q : Que se passe-t-il si le modèle prédit un coup illégal ?**
+R : On joue un coup légal au hasard, comme dans le bot de mon camarade. Le modèle ne connaît pas les règles des échecs : il a seulement appris des associations position → coup.
+
+**Q : Le hasard ne fausse-t-il pas la comparaison ?**
+R : Le hasard est appliqué **de la même façon** aux deux méthodes, et la graine est fixée (`random.seed(42)`). C'est donc équitable et reproductible. Un coup au hasard tombe très rarement juste.
+
+**Q : 16 %, c'est faible, non ?**
+R : Une position a en moyenne **27 coups légaux**. En jouant au hasard, on aurait environ **8 %** de bons coups : c'est plus que 1/27, parce que certaines positions n'ont que 1 ou 2 coups possibles (par exemple, pour sortir d'un échec). Avec 16 %, le modèle fait donc **2 fois mieux que le hasard**, alors qu'il n'a que 317 parties et un encodage très simple.
+
+**Q : Pourquoi la méthode B est-elle moins bonne ?**
+R : Il y a 14 660 paires différentes contre 1 617 coups, et 89 % des paires n'apparaissent qu'une seule fois. Le modèle a donc trop peu d'exemples par réponse. Et B ne voit pas la position après le 1er coup.
+
+**Q : Dans quel cas la méthode B pourrait-elle être meilleure ?**
+R : Avec **beaucoup** plus de parties, et surtout dans **l'ouverture**, où les enchaînements sont très connus (`e4 e5`, `d4 d5`…). B les apprend comme un tout.
+
+**Q : Pourquoi encoder les pièces avec des nombres de 1 à 6 ?**
+R : C'est simple et compact : 65 nombres. La limite, c'est que le modèle peut croire qu'une dame (5) « vaut » 5 pions (1), alors que ce sont juste des numéros. Une amélioration possible est le *one-hot* : 12 × 64 = 768 cases à 0 ou 1.
+
+**Q : C'est quoi la notation UCI ?**
+R : La case de départ suivie de la case d'arrivée, par exemple `g1f3` pour le cavalier en f3. C'est plus simple pour un ordinateur que la notation habituelle (`Nf3`).
+
+**Q : Comment améliorer le projet ?**
+R : Plus de parties. Un meilleur encodage (*one-hot*). Ne prédire que parmi les coups légaux, avec `predict_proba`. Tester d'autres modèles, comme un réseau de neurones. Se limiter à l'ouverture.
+
+**Q : C'est quoi l'overfitting ?**
+R : C'est quand le modèle apprend **par cœur** les exemples d'entraînement au lieu de comprendre des règles générales. Il est alors très bon sur l'entraînement et mauvais sur le test. C'est pour le repérer qu'on garde des parties de test.
